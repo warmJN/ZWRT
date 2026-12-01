@@ -160,6 +160,19 @@ jobs:
           CONFIG_PACKAGE_ddns-scripts-godaddy=y
           CONFIG_PACKAGE_ddns-scripts-noip=y
           CONFIG_PACKAGE_ddns-scripts-freedns=y
+          # --- curl 必须支持 https: prism 拉订阅 / ddns 更新都靠它 ---
+          # 厂商固件把 curl 编成只剩 mqtt(Protocols: mqtt), https 直接 disabled,
+          # 于是 prism 拉 https 订阅永远 download failed。这里显式钉死 TLS 后端与 http 协议,
+          # 不让 make defconfig 的默认值把它关掉。
+          CONFIG_PACKAGE_curl=y
+          CONFIG_LIBCURL_OPENSSL=y
+          CONFIG_LIBCURL_HTTP=y
+          CONFIG_LIBCURL_FILE=y
+          CONFIG_LIBCURL_TFTP=y
+          CONFIG_LIBCURL_HTTP2=y
+          CONFIG_LIBCURL_PROXY=y
+          CONFIG_LIBCURL_COOKIES=y
+          CONFIG_LIBCURL_ZLIB=y
           EOF
           # 额外插件 (dispatch 输入), defconfig 会自动补齐依赖
           for p in ${{ github.event.inputs.extra_packages }}; do
@@ -174,6 +187,11 @@ jobs:
             grep -qx "CONFIG_PACKAGE_${sym}=y" .config \
               || { echo "::error::缺少核心包 ${sym}"; exit 1; }
           done
+          # curl 必须真的有 https 能力, 否则 prism 拉订阅必失败
+          grep -qx "CONFIG_LIBCURL_OPENSSL=y" .config \
+            || { echo "::error::curl 没编进 OpenSSL 后端, https 不可用"; exit 1; }
+          grep -qx "CONFIG_LIBCURL_HTTP=y" .config \
+            || { echo "::error::curl 没编进 http 协议"; exit 1; }
           case "$DEV" in
             *sr1010*)
               grep -qx 'CONFIG_PACKAGE_kmod-zte-rtl8372n=y' .config \
@@ -226,6 +244,16 @@ jobs:
             exit 1
           fi
           tail -n 20 build.log
+
+      - name: Verify curl https support
+        run: |
+          set -euo pipefail
+          L=$(ls staging_dir/target-*/usr/lib/libcurl.so.4* 2>/dev/null | head -1 || true)
+          [ -n "$L" ] || { echo "::error::构建产物里找不到 libcurl"; exit 1; }
+          readelf -d "$L" | grep -qE 'NEEDED.*libssl' \
+            || { echo "::error::libcurl 没链接 libssl, https 不可用"; exit 1; }
+          strings "$L" | grep -qx https || { echo "::error::libcurl 缺 https 协议"; exit 1; }
+          echo "OK: $(basename "$L") 已链接 libssl, 含 https 协议"
 
       - name: Collect images
         run: |
