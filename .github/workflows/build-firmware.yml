@@ -252,8 +252,9 @@ jobs:
           [ -n "$L" ] || { echo "::error::构建产物里找不到 libcurl"; exit 1; }
           readelf -d "$L" | grep -qE 'NEEDED.*libssl' \
             || { echo "::error::libcurl 没链接 libssl, https 不可用"; exit 1; }
+          strings "$L" | grep -qx http || { echo "::error::libcurl 缺 http 协议"; exit 1; }
           strings "$L" | grep -qx https || { echo "::error::libcurl 缺 https 协议"; exit 1; }
-          echo "OK: $(basename "$L") 已链接 libssl, 含 https 协议"
+          echo "OK: $(basename "$L") 已链接 libssl, 含 http + https 协议"
 
       - name: Collect images
         run: |
