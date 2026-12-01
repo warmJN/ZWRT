@@ -13,9 +13,9 @@ on:
         required: false
         default: "star_sg350h zte_f7005mv3"
       make_release:
-        description: "编译完成后发布 GitHub Release"
+        description: "编译完成后发布 GitHub Release (自动标记为 Latest)"
         type: boolean
-        default: false
+        default: true
       extra_packages:
         description: "额外勾选的软件包 (空格分隔, 例如 luci-app-prism luci-app-zte-iptv)"
         required: false
@@ -151,6 +151,15 @@ jobs:
           CONFIG_PACKAGE_luci-app-flowproxy=y
           CONFIG_PACKAGE_luci-app-ddns=y
           CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
+          # DDNS 常用服务商脚本 (阿里云 / 腾讯DNSPod / Cloudflare / 华为云 / GoDaddy / No-IP / FreeDNS)
+          CONFIG_PACKAGE_ddns-scripts-aliyun=y
+          CONFIG_PACKAGE_ddns-scripts-dnspod-com=y
+          CONFIG_PACKAGE_ddns-scripts-dnspod-v3=y
+          CONFIG_PACKAGE_ddns-scripts-cloudflare=y
+          CONFIG_PACKAGE_ddns-scripts-huaweicloud=y
+          CONFIG_PACKAGE_ddns-scripts-godaddy=y
+          CONFIG_PACKAGE_ddns-scripts-noip=y
+          CONFIG_PACKAGE_ddns-scripts-freedns=y
           EOF
           # 额外插件 (dispatch 输入), defconfig 会自动补齐依赖
           for p in ${{ github.event.inputs.extra_packages }}; do
@@ -278,8 +287,9 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $(find artifacts -type f \( -name '*.bin' -o -name '*.itb' \)) --clobber
           else
-            gh release create "$TAG" --title "ZWRT $TAG" \
-              --notes "Automated ZWRT build ($GITHUB_SHA)" \
+            gh release create "$TAG" --title "ZWRT $TAG (Latest)" \
+              --notes "自动化云编译: star_sg350h + zte_f7005mv3 | 插件: zte-iptv, prism, flowproxy, ddns(阿里/腾讯/CF/华为/GoDaddy/No-IP/FreeDNS) | commit: $GITHUB_SHA | initramfs 用于刷机验证, squashfs-sysupgrade 用于升级, 请核对 sha256sums" \
+              --latest \
               --target "$GITHUB_SHA" \
               $(find artifacts -type f \( -name '*.bin' -o -name '*.itb' \))
           fi
