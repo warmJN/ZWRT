@@ -335,7 +335,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
-          if [ "$GITHUB_REF_TYPE" != "tag" ]; then TAG="build-${GITHUB_RUN_NUMBER}"; fi
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then TAG="$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)"; fi
           echo "tag=$TAG"
           mapfile -t FILES < <(find artifacts -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
           printf 'asset: %s\n' "${FILES[@]}"
