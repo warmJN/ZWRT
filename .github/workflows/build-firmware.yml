@@ -335,7 +335,18 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
-          if [ "$GITHUB_REF_TYPE" != "tag" ]; then TAG="$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)"; fi
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            # 用本次构建的发起时间(Asia/Shanghai)作 tag, 例 20261201213700
+            RUN_TS=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              | jq -r '.created_at // empty')
+            if [ -n "$RUN_TS" ]; then
+              TAG=$(TZ=Asia/Shanghai date -d "$RUN_TS" +%Y%m%d%H%M%S)
+            else
+              TAG=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
+            fi
+          fi
           echo "tag=$TAG"
           mapfile -t FILES < <(find artifacts -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
           printf 'asset: %s\n' "${FILES[@]}"
