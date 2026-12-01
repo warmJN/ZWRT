@@ -9,26 +9,23 @@ jobs:
   probe:
     runs-on: ubuntu-24.04
     steps:
-      - name: Probe
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: gh release with asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -u
-          SHA="$GITHUB_SHA"
-          echo "SHA=$SHA"
-          echo "== A: POST /releases draft =="
-          curl -s -o /tmp/a.json -w 'A=%{http_code}\n' -X POST \
-            -H "Authorization: token $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/warmJN/ZWRT/releases \
-            -d '{"tag_name":"perm-a","name":"perm-a","draft":true}'
-          echo "== B: POST /releases with target_commitish + make_latest =="
-          curl -s -o /tmp/b.json -w 'B=%{http_code}\n' -X POST \
-            -H "Authorization: token $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/warmJN/ZWRT/releases \
-            -d "{\"tag_name\":\"perm-b\",\"name\":\"perm-b\",\"target_commitish\":\"$SHA\",\"make_latest\":\"true\"}"
-          echo "B_BODY=$(head -c 200 /tmp/b.json)"
-          echo "== C: gh release create =="
-          gh release create perm-c --title perm-c --notes x --latest --target "$SHA" 2>&1 | head -5
-          echo "== cleanup =="
-          for t in perm-a perm-b perm-c; do gh release delete "$t" -y --cleanup-tag >/dev/null 2>&1 || true; done
+          mkdir -p artifacts
+          echo hello > "artifacts/test-asset.bin"
+          TAG="perm-d"
+          gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
+          set +e
+          gh release create "$TAG" --title "perm-d" --notes "probe" --latest \
+            --target "$GITHUB_SHA" "artifacts/test-asset.bin"
+          echo "RC=$?"
+          set -e
+          gh release view "$TAG" --json tagName,isLatest 2>&1 | head -3
+          gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
           echo done
