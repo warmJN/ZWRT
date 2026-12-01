@@ -160,6 +160,11 @@ jobs:
           CONFIG_PACKAGE_ddns-scripts-godaddy=y
           CONFIG_PACKAGE_ddns-scripts-noip=y
           CONFIG_PACKAGE_ddns-scripts-freedns=y
+          # --- prism 依赖 unzip (build6 刷机后实测缺失) ---
+          # prism-ctl:1417  导入 zip 格式内核包时调用 unzip
+          # prism-ctl:1636  解压 MetaCubeXD 面板 UI(zip) 时调用 unzip
+          # 缺了只报 "unzip is not installed on router", 不能让用户自己 opkg install
+          CONFIG_PACKAGE_unzip=y
           # --- curl 必须支持 https: prism 拉订阅 / ddns 更新都靠它 ---
           # 厂商固件把 curl 编成只剩 mqtt(Protocols: mqtt), https 直接 disabled,
           # 于是 prism 拉 https 订阅永远 download failed。这里显式钉死 TLS 后端与 http 协议,
@@ -192,6 +197,9 @@ jobs:
             || { echo "::error::curl 没编进 OpenSSL 后端, https 不可用"; exit 1; }
           grep -qx "CONFIG_LIBCURL_HTTP=y" .config \
             || { echo "::error::curl 没编进 http 协议"; exit 1; }
+          # prism 的 unzip 是硬依赖(build6 实测缺包), 不允许被 defconfig 丢掉
+          grep -qx "CONFIG_PACKAGE_unzip=y" .config \
+            || { echo "::error::prism 需要 unzip, 但配置里没选中"; exit 1; }
           case "$DEV" in
             *sr1010*)
               grep -qx 'CONFIG_PACKAGE_kmod-zte-rtl8372n=y' .config \
@@ -245,7 +253,7 @@ jobs:
           fi
           tail -n 20 build.log
 
-      - name: Verify curl https support
+      - name: Verify curl https + unzip deps
         run: |
           set -euo pipefail
           L=$(ls staging_dir/target-*/usr/lib/libcurl.so.4* 2>/dev/null | head -1 || true)
@@ -255,6 +263,15 @@ jobs:
           strings "$L" | grep -qx http || { echo "::error::libcurl 缺 http 协议"; exit 1; }
           strings "$L" | grep -qx https || { echo "::error::libcurl 缺 https 协议"; exit 1; }
           echo "OK: $(basename "$L") 已链接 libssl, 含 http + https 协议"
+          U=$(ls bin/packages/*/*/unzip_*.ipk 2>/dev/null | head -1 || true)
+          [ -n "$U" ] || { echo "::error::unzip 没编出来, prism 会报 unzip not installed"; exit 1; }
+          M=$(ls bin/targets/zte/zx279133/*.manifest 2>/dev/null | head -1 || true)
+          if [ -n "$M" ]; then
+            grep -q "^unzip " "$M" || { echo "::error::镜像 manifest 里没有 unzip"; exit 1; }
+            echo "OK: 镜像已包含 unzip ($(basename "$U"))"
+          else
+            echo "::warning::没找到 manifest, 只校验了 ipk 生成 ($(basename "$U"))"
+          fi
 
       - name: Collect images
         run: |
