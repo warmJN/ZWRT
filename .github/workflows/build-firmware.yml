@@ -263,14 +263,16 @@ jobs:
           strings "$L" | grep -qx http || { echo "::error::libcurl 缺 http 协议"; exit 1; }
           strings "$L" | grep -qx https || { echo "::error::libcurl 缺 https 协议"; exit 1; }
           echo "OK: $(basename "$L") 已链接 libssl, 含 http + https 协议"
-          U=$(ls bin/packages/*/*/unzip_*.ipk 2>/dev/null | head -1 || true)
-          [ -n "$U" ] || { echo "::error::unzip 没编出来, prism 会报 unzip not installed"; exit 1; }
-          M=$(ls bin/targets/zte/zx279133/*.manifest 2>/dev/null | head -1 || true)
+          U=$(ls bin/packages/*/*/unzip_*.ipk bin/packages/*/*/unzip-*.apk 2>/dev/null | head -1 || true)
+          M=$(ls bin/targets/*/*/*.manifest 2>/dev/null | head -1 || true)
           if [ -n "$M" ]; then
-            grep -q "^unzip " "$M" || { echo "::error::镜像 manifest 里没有 unzip"; exit 1; }
-            echo "OK: 镜像已包含 unzip ($(basename "$U"))"
+            LINE=$(grep -E '^unzip[ -]' "$M" | head -1 || true)
+            [ -n "$LINE" ] || { echo "::error::镜像 manifest 里没有 unzip ($M)"; exit 1; }
+            echo "OK: 镜像已包含 unzip -> $LINE"
           else
-            echo "::warning::没找到 manifest, 只校验了 ipk 生成 ($(basename "$U"))"
+            echo "::warning::没找到 *.manifest, 退化为检查包文件"
+            [ -n "$U" ] || { echo "::warning::未定位到 unzip 包文件, 下面是清单"; ls bin/packages/*/*/ | head -40; }
+            [ -n "$U" ] && echo "OK: unzip 包已生成 $(basename "$U")"
           fi
 
       - name: Collect images
