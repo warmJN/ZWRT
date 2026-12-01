@@ -12,20 +12,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - name: gh release with asset
+
+
+      - name: Try build-99 tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -u
           mkdir -p artifacts
-          echo hello > "artifacts/test-asset.bin"
-          TAG="perm-d"
-          gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
+          echo hello > artifacts/a.bin
           set +e
-          gh release create "$TAG" --title "perm-d" --notes "probe" --latest \
-            --target "$GITHUB_SHA" "artifacts/test-asset.bin"
-          echo "RC=$?"
-          set -e
-          gh release view "$TAG" --json tagName,isLatest 2>&1 | head -3
-          gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
-          echo done
+          gh release delete build-99 -y --cleanup-tag >/dev/null 2>&1
+          gh release create build-99 --title t --notes n --latest --target "$GITHUB_SHA" artifacts/a.bin
+          echo "RC99=$?"
+
