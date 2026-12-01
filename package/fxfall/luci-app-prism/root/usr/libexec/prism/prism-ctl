@@ -252,8 +252,9 @@ fetch_url() {
 	: > "$errf" 2>/dev/null || true
 	FETCH_ERR=""
 
-	if command -v curl >/dev/null 2>&1; then
-		# 第一次默认(可能走 IPv6/HTTP2); 失败后强制 IPv4 再试一次,
+	# 有的固件把 curl 编成只有 mqtt(Protocols 里没有 https), 此时 curl 拉 https
+	# 订阅会直接 "Protocol \"https\" disabled", 必须让位给 uclient-fetch
+	if command -v curl >/dev/null 2>&1 && curl -V 2>/dev/null | sed -n 's/^Protocols: //p' | grep -qw https; then
 		# 规避 AAAA 黑洞导致的 "很慢然后超时"
 		curl --noproxy '*' --location --max-redirs 10 --fail --silent --show-error \
 			--connect-timeout 8 --max-time 45 -A "$ua" "$url" -o "$out" 2>>"$errf"
