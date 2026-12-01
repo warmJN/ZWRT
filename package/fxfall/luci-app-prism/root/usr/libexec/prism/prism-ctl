@@ -240,7 +240,8 @@ fetch_url() {
 	local errf rc=0
 
 	# 清理粘贴带入的空白与包裹引号, 否则 curl 会报 URL rejected
-	url="$(printf '%s' "$url" | tr -d '[:space:]')"
+	# busybox tr 不支持 [[:space:]] 字符类, 会把 a/c/e/p/s 当成要删的字符(实测会毁掉 URL)
+	url="$(printf '%s' "$url" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 	case "$url" in
 		\"*\") url="${url#\"}"; url="${url%\"}" ;;
 		\'*\') url="${url#\'}"; url="${url%\'}" ;;
