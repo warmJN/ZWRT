@@ -9,26 +9,26 @@ jobs:
   probe:
     runs-on: ubuntu-24.04
     steps:
-      - name: Probe token
+      - name: Probe
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "== repo permissions =="
-          curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}" | jq -c '.permissions'
-          echo "== gh auth status =="
-          gh auth status 2>&1 | head -5
-          echo "== POST /releases (draft) =="
-          code=$(curl -s -o /tmp/resp.json -w '%{http_code}' -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/releases" \
-            -d '{"tag_name":"perm-probe","name":"perm-probe","draft":true,"target_commitish":"master"}')
-          echo "http=$code"
-          cat /tmp/resp.json | head -20
-          if [ "$code" = "201" ]; then
-            id=$(jq -r '.id' /tmp/resp.json)
-            echo "cleanup delete release $id"
-            curl -s -o /dev/null -w 'del=%{http_code}\n' -X DELETE \
-              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${{ github.repository }}/releases/$id"
-          fi
+          set -u
+          SHA="$GITHUB_SHA"
+          echo "SHA=$SHA"
+          echo "== A: POST /releases draft =="
+          curl -s -o /tmp/a.json -w 'A=%{http_code}\n' -X POST \
+            -H "Authorization: token $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/warmJN/ZWRT/releases \
+            -d '{"tag_name":"perm-a","name":"perm-a","draft":true}'
+          echo "== B: POST /releases with target_commitish + make_latest =="
+          curl -s -o /tmp/b.json -w 'B=%{http_code}\n' -X POST \
+            -H "Authorization: token $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/warmJN/ZWRT/releases \
+            -d "{\"tag_name\":\"perm-b\",\"name\":\"perm-b\",\"target_commitish\":\"$SHA\",\"make_latest\":\"true\"}"
+          echo "B_BODY=$(head -c 200 /tmp/b.json)"
+          echo "== C: gh release create =="
+          gh release create perm-c --title perm-c --notes x --latest --target "$SHA" 2>&1 | head -5
+          echo "== cleanup =="
+          for t in perm-a perm-b perm-c; do gh release delete "$t" -y --cleanup-tag >/dev/null 2>&1 || true; done
+          echo done
