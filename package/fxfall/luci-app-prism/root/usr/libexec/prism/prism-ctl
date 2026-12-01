@@ -237,50 +237,14 @@ resolve_core_bin() {
 
 fetch_url() {
 	local url="$1" out="$2" ua="${3:-prism/1.0}"
-	local errf rc=0
-
-	# 清理粘贴带入的空白与包裹引号, 否则 curl 会报 URL rejected
-	# busybox tr 不支持 [[:space:]] 字符类, 会把 a/c/e/p/s 当成要删的字符(实测会毁掉 URL)
-	url="$(printf '%s' "$url" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-	case "$url" in
-		\"*\") url="${url#\"}"; url="${url%\"}" ;;
-		\'*\') url="${url#\'}"; url="${url%\'}" ;;
-	esac
-
-	mkdir -p "$RUNTIME_DIR" 2>/dev/null
-	errf="$RUNTIME_DIR/fetch.err"
-	: > "$errf" 2>/dev/null || errf=/tmp/prism-fetch.err
-	: > "$errf" 2>/dev/null || true
-	FETCH_ERR=""
-
-	# 有的固件把 curl 编成只有 mqtt(Protocols 里没有 https), 此时 curl 拉 https
-	# 订阅会直接 "Protocol \"https\" disabled", 必须让位给 uclient-fetch
-	if command -v curl >/dev/null 2>&1 && curl -V 2>/dev/null | sed -n 's/^Protocols: //p' | grep -qw https; then
-		# 规避 AAAA 黑洞导致的 "很慢然后超时"
-		curl --noproxy '*' --location --max-redirs 10 --fail --silent --show-error \
-			--connect-timeout 8 --max-time 45 -A "$ua" "$url" -o "$out" 2>>"$errf"
-		rc=$?
-		[ "$rc" -eq 0 ] && return 0
-		curl --ipv4 --noproxy '*' --location --max-redirs 10 --fail --silent --show-error \
-			--connect-timeout 8 --max-time 45 -A "$ua" "$url" -o "$out" 2>>"$errf"
-		rc=$?
-		[ "$rc" -eq 0 ] && return 0
+	if command -v curl >/dev/null 2>&1; then
+		curl --noproxy '*' --location --max-redirs 4 --fail --silent --show-error \
+			--connect-timeout 10 --max-time 90 -A "$ua" "$url" -o "$out"
+	elif command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -T 60 -U "$ua" -O "$out" "$url"
+	else
+		wget -q -T 60 -U "$ua" -O "$out" "$url"
 	fi
-	if command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch -T 30 -U "$ua" -O "$out" "$url" 2>>"$errf"
-		rc=$?
-		[ "$rc" -eq 0 ] && return 0
-	fi
-	if command -v wget >/dev/null 2>&1; then
-		wget -T 30 -U "$ua" -O "$out" "$url" 2>>"$errf"
-		rc=$?
-		[ "$rc" -eq 0 ] && return 0
-	fi
-
-	FETCH_ERR="$(tail -n 2 "$errf" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
-	[ -n "$FETCH_ERR" ] || FETCH_ERR="no usable downloader (curl/uclient-fetch/wget missing)"
-	set_last_error "subscription download failed (rc=$rc): $FETCH_ERR"
-	return 1
 }
 
 ensure_bootstrap_profile() {
@@ -1120,7 +1084,7 @@ cmd_update_sub() {
 	local tmp="$RUNTIME_DIR/sub.yaml.tmp.$$"
 	if ! fetch_url "$CFG_SUB_URL" "$tmp" "$CFG_SUB_UA"; then
 		rm -f "$tmp"
-		json_error "download failed: ${FETCH_ERR:-unknown}"
+		json_error "download failed"
 		return 1
 	fi
 	if ! grep -Eq '^(proxies|proxy-providers|proxy-groups):' "$tmp"; then
