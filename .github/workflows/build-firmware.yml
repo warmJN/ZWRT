@@ -331,9 +331,22 @@ jobs:
           else
             # tag 可能存在但 release 不存在, 先清掉再建, 否则 gh 会报 tag already exists
             gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
-            gh release create "$TAG" --title "ZWRT $TAG (Latest)" \
-              --notes "$NOTES" \
-              --latest \
-              --target "$GITHUB_SHA" \
-              "${FILES[@]}"
+            ok=0
+            for i in 1 2 3; do
+              if gh release create "$TAG" --title "ZWRT $TAG (Latest)" \
+                   --notes "$NOTES" --latest --target "$GITHUB_SHA" "${FILES[@]}"; then
+                ok=1; break
+              fi
+              echo "::warning::gh release create 第 $i 次失败, 重试中"
+              sleep 5
+            done
+            if [ "$ok" = 0 ]; then
+              echo "::warning::gh 建 release 仍失败, 改用 REST 兜底"
+              REL=$(curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/releases" \
+                -d "{\"tag_name\":\"$TAG\",\"name\":\"ZWRT $TAG (Latest)\",\"body\":\"$NOTES\",\"target_commitish\":\"$GITHUB_SHA\",\"make_latest\":\"true\"}")
+              echo "$REL" | head -c 300
+              gh release upload "$TAG" "${FILES[@]}" --clobber
+            fi
           fi
