@@ -27,7 +27,7 @@ ZTE_ONU_COMMON_PACKAGES := \
 	zte-pon-tools luci-app-zte-pon luci-i18n-zte-pon-zh-cn \
 	npu-qos sqm-npu-policy luci-app-zte-sqm luci-i18n-zte-sqm-zh-cn \
 	kmod-usb-core kmod-usb-storage kmod-usb-storage-uas kmod-loop \
-	dnsmasq ip-full ip-bridge mdio-tools i2c-tools \
+	dnsmasq-full ip-full ip-bridge mdio-tools i2c-tools \
 	firewall4 nftables-json \
 	kmod-usb-ledtrig-usbport \
 	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap luci-theme-design \
@@ -116,7 +116,8 @@ define Device/zte_g7615
   DEVICE_DTS_CONFIG := conf@132SG
   KERNEL_INITRAMFS = kernel-bin | gzip | fit-64bit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
   KERNEL = kernel-bin | gzip | fit-64bit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
-  DEVICE_PACKAGES += iperf3
+  # Temporarily disable sysupgrade.bin while the community webuboot partition layout is finalized.
+  IMAGES :=
   SUPPORTED_DEVICES += zte,g7615 zte,g7615-cu zte,g7615-ct
 endef
 TARGET_DEVICES += zte_g7615
