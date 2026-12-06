@@ -149,31 +149,14 @@ jobs:
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_luci-app-prism=y
           CONFIG_PACKAGE_luci-app-flowproxy=y
-          CONFIG_PACKAGE_luci-app-ddns=y
-          CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
-          # --- 系统菜单: 磁盘管理(顶掉 LED 配置) + 终端 ---
+          CONFIG_PACKAGE_luci-app-lumen=y
           CONFIG_PACKAGE_luci-app-diskman=y
           CONFIG_PACKAGE_luci-app-ttyd=y
-          # Lumen: 纯 C 边缘网关 (DDNS/证书/反代/端口转发), Makefile 里 DEFAULT:=n, 必须显式选
-          CONFIG_PACKAGE_luci-app-lumen=y
-          # DDNS 常用服务商脚本 (阿里云 / 腾讯DNSPod / Cloudflare / 华为云 / GoDaddy / No-IP / FreeDNS)
-          CONFIG_PACKAGE_ddns-scripts-aliyun=y
-          CONFIG_PACKAGE_ddns-scripts-dnspod-com=y
-          CONFIG_PACKAGE_ddns-scripts-dnspod-v3=y
-          CONFIG_PACKAGE_ddns-scripts-cloudflare=y
-          CONFIG_PACKAGE_ddns-scripts-huaweicloud=y
-          CONFIG_PACKAGE_ddns-scripts-godaddy=y
-          CONFIG_PACKAGE_ddns-scripts-noip=y
-          CONFIG_PACKAGE_ddns-scripts-freedns=y
           # --- prism 依赖 unzip (build6 刷机后实测缺失) ---
           # prism-ctl:1417  导入 zip 格式内核包时调用 unzip
           # prism-ctl:1636  解压 MetaCubeXD 面板 UI(zip) 时调用 unzip
-          # 缺了只报 "unzip is not installed on router", 不能让用户自己 opkg install
           CONFIG_PACKAGE_unzip=y
           # --- curl 必须支持 https: prism 拉订阅 / ddns 更新都靠它 ---
-          # 厂商固件把 curl 编成只剩 mqtt(Protocols: mqtt), https 直接 disabled,
-          # 于是 prism 拉 https 订阅永远 download failed。这里显式钉死 TLS 后端与 http 协议,
-          # 不让 make defconfig 的默认值把它关掉。
           CONFIG_PACKAGE_curl=y
           CONFIG_LIBCURL_OPENSSL=y
           CONFIG_LIBCURL_HTTP=y
