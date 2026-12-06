@@ -156,7 +156,7 @@ jobs:
           # prism-ctl:1417  导入 zip 格式内核包时调用 unzip
           # prism-ctl:1636  解压 MetaCubeXD 面板 UI(zip) 时调用 unzip
           CONFIG_PACKAGE_unzip=y
-          # --- curl 必须支持 https: prism 拉订阅 / ddns 更新都靠它 ---
+          # --- curl 必须支持 https: prism 拉订阅靠它 ---
           CONFIG_PACKAGE_curl=y
           CONFIG_LIBCURL_OPENSSL=y
           CONFIG_LIBCURL_HTTP=y
@@ -226,7 +226,7 @@ jobs:
           grep -qx 'CONFIG_PACKAGE_luci-app-zte-pon=y' .config \
             || echo "::warning::luci-app-zte-pon 未显式选中(上游以 DEFAULT 方式提供), 编译后请进 LuCI 确认 PON 页面存在"
           # 必装插件硬校验: 少了任何一个都算配置失败
-          for p in luci-app-zte-iptv luci-app-prism luci-app-flowproxy luci-app-ddns luci-i18n-ddns-zh-cn; do
+          for p in luci-app-zte-iptv luci-app-prism luci-app-flowproxy; do
             grep -qx "CONFIG_PACKAGE_$p=y" .config \
               || { echo "::error::必装插件 $p 未被选中, 检查包名或 feeds"; exit 1; }
           done
@@ -358,7 +358,7 @@ jobs:
           mapfile -t FILES < <(find artifacts -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
           printf 'asset: %s\n' "${FILES[@]}"
           [ "${#FILES[@]}" -gt 0 ] || { echo "::error::没有找到任何固件文件"; exit 1; }
-          NOTES="自动化云编译: star_sg350h + zte_f7005mv3 | 插件: zte-iptv, prism, flowproxy, ddns(阿里/腾讯/CF/华为/GoDaddy/No-IP/FreeDNS) | commit: $GITHUB_SHA | initramfs 用于刷机验证, squashfs-sysupgrade 用于升级, 请核对 sha256sums"
+          NOTES="自动化云编译: star_sg350h + zte_f7005mv3 | 插件: zte-iptv, prism, flowproxy, diskman(磁盘管理), ttyd(终端), lumen | 已移除 ddns 及其服务商脚本 | commit: $GITHUB_SHA | initramfs 用于刷机验证, squashfs-sysupgrade 用于升级, 请核对 sha256sums"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "已存在 release $TAG, 覆盖上传并标记为 latest"
             gh release upload "$TAG" "${FILES[@]}" --clobber
