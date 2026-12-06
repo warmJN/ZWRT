@@ -154,6 +154,8 @@ jobs:
           # --- 系统菜单: 磁盘管理(顶掉 LED 配置) + 终端 ---
           CONFIG_PACKAGE_luci-app-diskman=y
           CONFIG_PACKAGE_luci-app-ttyd=y
+          # Lumen: 纯 C 边缘网关 (DDNS/证书/反代/端口转发), Makefile 里 DEFAULT:=n, 必须显式选
+          CONFIG_PACKAGE_luci-app-lumen=y
           # DDNS 常用服务商脚本 (阿里云 / 腾讯DNSPod / Cloudflare / 华为云 / GoDaddy / No-IP / FreeDNS)
           CONFIG_PACKAGE_ddns-scripts-aliyun=y
           CONFIG_PACKAGE_ddns-scripts-dnspod-com=y
@@ -215,8 +217,8 @@ jobs:
           # prism 的 unzip 是硬依赖(build6 实测缺包), 不允许被 defconfig 丢掉
           grep -qx "CONFIG_PACKAGE_unzip=y" .config \
             || { echo "::error::prism 需要 unzip, 但配置里没选中"; exit 1; }
-          # 系统菜单调整后的两个包, 必须真的被选中
-          for sym in luci-app-diskman luci-app-ttyd; do
+          # 系统菜单调整 + Lumen, 必须真的被选中
+          for sym in luci-app-diskman luci-app-ttyd luci-app-lumen; do
             grep -qx "CONFIG_PACKAGE_${sym}=y" .config \
               || { echo "::error::系统菜单包 ${sym} 未选中"; exit 1; }
           done
