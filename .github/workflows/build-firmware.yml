@@ -1,0 +1,388 @@
+name: Build ZWRT Firmware
+
+# 云编译 ImmortalWrt / ZWRT (ZTE ZX279133) 固件
+# 本文件位于 fork 的 next 分支 (ZWRT v4.0 / ZFP V4.0)，与 master 的 build-firmware.yml 各自独立
+# 支持机型: star_sg350h | zte_f7005mv3 | zte_g7615 | zte_g7615av5 | zte_zxslc-sr1010 | zte_zxslc-sr1010-max
+# 触发方式: Actions -> Build ZWRT Firmware -> Run workflow (可填机型, 空格分隔)
+#           推送 v* 标签时自动编译并发布 Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      devices:
+        description: "要编译的机型 slug (空格分隔)"
+        required: false
+        default: "star_sg350h zte_f7005mv3"
+      make_release:
+        description: "编译完成后发布 GitHub Release (自动标记为 Latest)"
+        type: boolean
+        default: true
+      extra_packages:
+        description: "额外勾选的软件包 (空格分隔, 例如 luci-app-prism luci-app-zte-iptv)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zwrt-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 1) 把 dispatch 输入 / 默认值解析成 matrix, 一个机型一个 runner
+  setup:
+    name: Resolve matrix
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - name: Build matrix from input
+        id: m
+        env:
+          DEVICES: ${{ github.event.inputs.devices || 'star_sg350h zte_f7005mv3' }}
+        run: |
+          set -euo pipefail
+          items=""
+          for d in $DEVICES; do
+            case "$d" in
+              *[!A-Za-z0-9_-]*) echo "::error::非法机型 slug: $d"; exit 1 ;;
+            esac
+            items="${items:+$items,}\"$d\""
+          done
+          [ -n "$items" ] || { echo "::error::没有指定机型"; exit 1; }
+          echo "matrix={\"device\":[$items]}" >> "$GITHUB_OUTPUT"
+          echo "将编译: $DEVICES"
+
+  # 2) 每个机型独立 runner 编译 (同一 .config 只能选一个 Target Profile)
+  build:
+    name: Build ${{ matrix.device }}
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    steps:
+      - name: Checkout ZWRT
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # runner 根分区只有 ~14 GB, 不清理会在 toolchain 阶段 No space left
+      - name: Free disk space
+        run: |
+          set -euxo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/lib/jvm \
+            /opt/microsoft /usr/share/swift /usr/local/graalvm || true
+          sudo docker image prune -af || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -y
+          # 核心依赖 (缺任何一个都会让 make 中途失败, 严格安装)
+          CORE="autoconf automake autopoint bc binutils bison build-essential bzip2 \
+            ca-certificates ccache clang cmake cpio curl device-tree-compiler file flex \
+            g++ gawk gcc gettext git gperf gzip help2man intltool libelf-dev libgmp-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev lld llvm make ninja-build patch perl pkgconf python3 \
+            python3-dev python3-docutils python3-ply python3-pyelftools python3-setuptools \
+            re2c rsync scons squashfs-tools subversion swig tar texinfo time unzip wget \
+            xmlto xsltproc xz-utils xxd zlib1g-dev zstd"
+          sudo apt-get install -y --no-install-recommends $CORE
+          # 可选依赖 (个别包在 24.04 已改名/下线, 逐个装, 装不上只告警)
+          for p in ack antlr3 asciidoc ecj fastjar genisoimage haveged libglib2.0-dev \
+                   libgnutls28-dev libpython3-dev lrzsz msmtp nano p7zip-full qemu-utils \
+                   uglifyjs vim; do
+            if dpkg -s "$p" >/dev/null 2>&1; then continue; fi
+            sudo apt-get install -y --no-install-recommends "$p" >/dev/null 2>&1 \
+              || echo "::warning::可选依赖 $p 安装失败, 已跳过"
+          done
+          ccache --version | head -n 1
+          gawk --version | head -n 1
+          df -h /
+
+      - name: Restore download cache (dl/)
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: dl-${{ hashFiles('feeds.conf.default', 'target/linux/zte/**', 'include/**', 'rules.mk', 'Makefile') }}
+          restore-keys: |
+            dl-
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ matrix.device }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ matrix.device }}-
+            ccache-
+
+      - name: Feeds update & install
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure ${{ matrix.device }}
+        run: |
+          set -euo pipefail
+          DEV="${{ matrix.device }}"
+          cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${DEV}=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          CONFIG_CCACHE_DIR="$HOME/.ccache"
+          # --- 用户指定必装插件 ---
+          CONFIG_PACKAGE_luci-app-zte-iptv=y
+          CONFIG_PACKAGE_luci-app-prism=y
+          CONFIG_PACKAGE_luci-app-flowproxy=y
+          CONFIG_PACKAGE_luci-app-lumen=y
+          CONFIG_PACKAGE_luci-app-diskman=y
+          CONFIG_PACKAGE_luci-app-ttyd=y
+          # --- prism 依赖 unzip (build6 刷机后实测缺失) ---
+          # prism-ctl:1417  导入 zip 格式内核包时调用 unzip
+          # prism-ctl:1636  解压 MetaCubeXD 面板 UI(zip) 时调用 unzip
+          CONFIG_PACKAGE_unzip=y
+          # --- curl 必须支持 https: prism 拉订阅靠它 ---
+          CONFIG_PACKAGE_curl=y
+          CONFIG_LIBCURL_OPENSSL=y
+          CONFIG_LIBCURL_HTTP=y
+          CONFIG_LIBCURL_FILE=y
+          CONFIG_LIBCURL_TFTP=y
+          CONFIG_LIBCURL_HTTP2=y
+          CONFIG_LIBCURL_PROXY=y
+          CONFIG_LIBCURL_COOKIES=y
+          CONFIG_LIBCURL_ZLIB=y
+          EOF
+          # --- 系统 -> LED 配置 是 luci-mod-system 自带的菜单项, 不是独立包 ---
+          # 不能靠取消选包去掉, 只能改 menu.d; 磁盘管理(admin/system/diskman)取代它
+          MD=feeds/luci/modules/luci-mod-system/root/usr/share/luci/menu.d/luci-mod-system.json
+          if [ -f "$MD" ]; then
+            jq 'del(."admin/system/leds")' "$MD" > "$MD.tmp"
+            mv "$MD.tmp" "$MD"
+            if grep -q "admin/system/leds" "$MD"; then
+              echo "::error::LED 配置菜单项没删掉"; exit 1
+            fi
+            rm -f feeds/luci/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
+            echo "OK: 已移除 系统 -> LED 配置"
+          fi
+          # 额外插件 (dispatch 输入), defconfig 会自动补齐依赖
+          for p in ${{ github.event.inputs.extra_packages }}; do
+            echo "CONFIG_PACKAGE_$p=y" >> .config
+          done
+          make defconfig
+
+          # 复刻上游 zwrt-ci-gate 的机型校验: 核心 NPU 包 + PON/交换机模块隔离
+          grep -qx "CONFIG_TARGET_zte_zx279133_DEVICE_${DEV}=y" .config \
+            || { echo "::error::机型 ${DEV} 未被选中"; exit 1; }
+          for sym in kmod-zte-npu kmod-zte-fnoffload zte-core; do
+            grep -qx "CONFIG_PACKAGE_${sym}=y" .config \
+              || { echo "::error::缺少核心包 ${sym}"; exit 1; }
+          done
+          # curl 必须真的有 https 能力, 否则 prism 拉订阅必失败
+          grep -qx "CONFIG_LIBCURL_OPENSSL=y" .config \
+            || { echo "::error::curl 没编进 OpenSSL 后端, https 不可用"; exit 1; }
+          grep -qx "CONFIG_LIBCURL_HTTP=y" .config \
+            || { echo "::error::curl 没编进 http 协议"; exit 1; }
+          # prism 的 unzip 是硬依赖(build6 实测缺包), 不允许被 defconfig 丢掉
+          grep -qx "CONFIG_PACKAGE_unzip=y" .config \
+            || { echo "::error::prism 需要 unzip, 但配置里没选中"; exit 1; }
+          # 系统菜单调整 + Lumen, 必须真的被选中
+          for sym in luci-app-diskman luci-app-ttyd luci-app-lumen; do
+            grep -qx "CONFIG_PACKAGE_${sym}=y" .config \
+              || { echo "::error::系统菜单包 ${sym} 未选中"; exit 1; }
+          done
+          case "$DEV" in
+            *sr1010*)
+              grep -qx 'CONFIG_PACKAGE_kmod-zte-rtl8372n=y' .config \
+                || { echo "::error::${DEV} 缺少 DSA 交换机驱动"; exit 1; }
+              if grep -qx 'CONFIG_PACKAGE_kmod-zte-npu-pon=y' .config; then
+                echo "::error::路由器机型 ${DEV} 不应启用 PON 模块"; exit 1
+              fi
+              ;;
+            star_sg350h|zte_f7005mv3|zte_g7615|zte_g7615av5)
+              grep -qx 'CONFIG_PACKAGE_kmod-zte-npu-pon=y' .config \
+                || { echo "::error::PON 机型缺少 kmod-zte-npu-pon"; exit 1; }
+              grep -qx 'CONFIG_PACKAGE_zte-pon-tools=y' .config \
+                || { echo "::error::PON 机型缺少 zte-pon-tools"; exit 1; }
+              if grep -qx 'CONFIG_PACKAGE_kmod-zte-rtl8372n=y' .config; then
+                echo "::error::PON 机型不应启用 DSA 交换机驱动"; exit 1
+              fi
+              ;;
+          esac
+          grep -qx 'CONFIG_PACKAGE_luci-app-zte-pon=y' .config \
+            || echo "::warning::luci-app-zte-pon 未显式选中(上游以 DEFAULT 方式提供), 编译后请进 LuCI 确认 PON 页面存在"
+          # 必装插件硬校验: 少了任何一个都算配置失败
+          for p in luci-app-zte-iptv luci-app-prism luci-app-flowproxy; do
+            grep -qx "CONFIG_PACKAGE_$p=y" .config \
+              || { echo "::error::必装插件 $p 未被选中, 检查包名或 feeds"; exit 1; }
+          done
+          for p in ${{ github.event.inputs.extra_packages }}; do
+            grep -qx "CONFIG_PACKAGE_$p=y" .config \
+              || echo "::warning::额外包 $p 未被选中, 可能包名有误或依赖不满足"
+          done
+          grep -E "^CONFIG_TARGET_PROFILE|^CONFIG_TARGET_ARCH_PACKAGES|^CONFIG_CCACHE=" .config
+
+      - name: Download source tarballs
+        run: |
+          set -o pipefail
+          if ! make download -j"$(nproc)"; then
+            echo "并发出错, 串行重试一次..."
+            make download -j1 V=s
+          fi
+
+      - name: Compile firmware
+        env:
+          # 只限总量; 不要设 CCACHE_COMPRESS, OpenWrt 自己 export 了
+          # CCACHE_NOCOMPRESS=true, 两者同时存在会让 ccache 直接报错
+          CCACHE_MAXSIZE: 2G
+        run: |
+          set -o pipefail
+          if ! make -j"$(nproc)" > build.log 2>&1; then
+            echo "::error::编译失败, 下面是日志末尾"
+            tail -n 400 build.log
+            exit 1
+          fi
+          tail -n 20 build.log
+
+      - name: Verify curl https + unzip deps
+        run: |
+          set -euo pipefail
+          L=$(ls staging_dir/target-*/usr/lib/libcurl.so.4* 2>/dev/null | head -1 || true)
+          [ -n "$L" ] || { echo "::error::构建产物里找不到 libcurl"; exit 1; }
+          readelf -d "$L" | grep -qE 'NEEDED.*libssl' \
+            || { echo "::error::libcurl 没链接 libssl, https 不可用"; exit 1; }
+          strings "$L" | grep -qx http || { echo "::error::libcurl 缺 http 协议"; exit 1; }
+          strings "$L" | grep -qx https || { echo "::error::libcurl 缺 https 协议"; exit 1; }
+          echo "OK: $(basename "$L") 已链接 libssl, 含 http + https 协议"
+          U=$(ls bin/packages/*/*/unzip_*.ipk bin/packages/*/*/unzip-*.apk 2>/dev/null | head -1 || true)
+          M=$(ls bin/targets/*/*/*.manifest 2>/dev/null | head -1 || true)
+          if [ -n "$M" ]; then
+            LINE=$(grep -E '^unzip[ -]' "$M" | head -1 || true)
+            [ -n "$LINE" ] || { echo "::error::镜像 manifest 里没有 unzip ($M)"; exit 1; }
+            echo "OK: 镜像已包含 unzip -> $LINE"
+          else
+            echo "::warning::没找到 *.manifest, 退化为检查包文件"
+            [ -n "$U" ] || { echo "::warning::未定位到 unzip 包文件, 下面是清单"; ls bin/packages/*/*/ | head -40; }
+            [ -n "$U" ] && echo "OK: unzip 包已生成 $(basename "$U")"
+          fi
+
+      - name: Collect images
+        run: |
+          set -euo pipefail
+          OUT="bin/targets/zte/zx279133"
+          [ -d "$OUT" ] || { echo "::error::没有产物目录 $OUT"; exit 1; }
+          ls -lh "$OUT"
+          ( cd "$OUT" && sha256sum -- *.bin *.itb 2>/dev/null || true )
+          du -sh "$OUT"
+          {
+            echo "### ${{ matrix.device }}"
+            echo '```'
+            ls -lh "$OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ matrix.device }}-${{ github.run_number }}
+          path: |
+            bin/targets/zte/zx279133/*.bin
+            bin/targets/zte/zx279133/*.itb
+            bin/targets/zte/zx279133/sha256sums
+            bin/targets/zte/zx279133/profiles.json
+            bin/targets/zte/zx279133/*.manifest
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.device }}-${{ github.run_number }}
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # 3) 可选: 汇总所有机型产物并发 Release (避免 matrix 并发抢同一个 tag)
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.make_release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      # gh release 需要 git 仓库才能解析 --target / 仓库信息,
+      # 之前没 checkout -> "fatal: not a git repository"
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create / update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            # 用本次构建的发起时间(Asia/Shanghai)作 tag, 例 20261201213700
+            RUN_TS=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              | jq -r '.created_at // empty')
+            if [ -n "$RUN_TS" ]; then
+              TAG=$(TZ=Asia/Shanghai date -d "$RUN_TS" +%Y%m%d%H%M%S)
+            else
+              TAG=$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)
+            fi
+          fi
+          echo "tag=$TAG"
+          mapfile -t FILES < <(find artifacts -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
+          printf 'asset: %s\n' "${FILES[@]}"
+          [ "${#FILES[@]}" -gt 0 ] || { echo "::error::没有找到任何固件文件"; exit 1; }
+          NOTES="自动化云编译 (next 分支 / ZWRT v4.0) | 插件: zte-iptv, prism, flowproxy, diskman(磁盘管理), ttyd(终端), lumen | commit: $GITHUB_SHA | initramfs 用于刷机验证, sysupgrade 用于升级, 请核对 sha256sums"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "已存在 release $TAG, 覆盖上传并标记为 latest"
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --latest
+          else
+            # tag 可能存在但 release 不存在, 先清掉再建, 否则 gh 会报 tag already exists
+            gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
+            ok=0
+            for i in 1 2 3; do
+              if gh release create "$TAG" --title "ZWRT $TAG (Latest)" \
+                   --notes "$NOTES" --latest --target "$GITHUB_SHA" "${FILES[@]}"; then
+                ok=1; break
+              fi
+              echo "::warning::gh release create 第 $i 次失败, 重试中"
+              sleep 5
+            done
+            if [ "$ok" = 0 ]; then
+              echo "::warning::gh 建 release 仍失败, 改用 REST 兜底"
+              REL=$(curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/releases" \
+                -d "{\"tag_name\":\"$TAG\",\"name\":\"ZWRT $TAG (Latest)\",\"body\":\"$NOTES\",\"target_commitish\":\"$GITHUB_SHA\",\"make_latest\":\"true\"}")
+              echo "$REL" | head -c 300
+              gh release upload "$TAG" "${FILES[@]}" --clobber
+            fi
+          fi
